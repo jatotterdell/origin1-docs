@@ -1,0 +1,9 @@
+project: 
+  execute-dir: project
+  output-dir: docs
+
+format: html
+
+execute: 
+  warning: false
+  message: false

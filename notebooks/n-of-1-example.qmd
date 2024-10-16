@@ -1,0 +1,305 @@
+---
+title: Example n-of-1 Analysis
+subtitle: |
+  The analysis of continuous data from n-of-1 trials using paired cycles: a simple tutorial.
+description: |
+  https://trialsjournal.biomedcentral.com/articles/10.1186/s13063-024-07964-7
+---
+
+```{r}
+#| label: setup
+library(readr)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+
+library(marginaleffects)
+library(meta)
+library(lme4)
+
+theme_set(theme_minimal())
+```
+
+```{r}
+#| label: data
+dat <- read_csv(file.path("data", "senn-data.csv")) |>
+  filter(Missing == 1) |>
+  mutate(Patient = factor(Patient), Cycle = factor(Cycle))
+
+dat_wide <- dat |>
+  select(Patient, Cycle, Treatment1, FEV_1) |>
+  pivot_wider(names_from = Treatment1, values_from = FEV_1) |>
+  mutate(BmA = B - A)
+```
+
+## Questions
+
+1. Was there an effect of treatment in the trials?
+2. What was the average effect of treatment in the trials that were run?
+3. Was the treatment effect identical for all patients in the trials?
+4. What was the effect for individual patients in the trials?
+5. What will be the effect of treatment when used more generally (in future)?
+
+It is supposed that a trial in asthma has been carried out comparing two treatments, A and B, each given as a single dose. Twelve patients have been randomised in pairs of cycles as described above. The first ten have completed all three planned cycles of treatment. However, patient 11 has only completed two cycles of treatment and patient 12 has only completed 1. 
+
+In all the analyses that follow, we shall assume that the fact that some values are missing is uninformative and that reasonable inferences may be based on the values that remain.
+
+The results are measurements of forced expiratory volume in one second, FEV1, in mL taken 12 h after treatment. 
+
+```{r}
+#| label: fig-1
+#| fig-cap: | 
+#|    FEV1 under treatment A versus treatment B for each patient.
+#|    Solid line indicates equality.
+dat_wide |>
+  ggplot(aes(A, B)) +
+  facet_wrap( ~ Patient, ncol = 3) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, colour = "red") +
+  labs(x = "FEV1 (Treatment A)", y = "FEV1 (Treatment B)")
+```
+
+In n-of-1 studies, in a sense we are treating each patient as their own trial. However, unless a single patient has many cycles, there may be insufficient information to adequately estimate patient specific effects.
+
+```{r}
+fit_model <- function(dat) {
+  if(all(dat$Cycle == 1)) {
+    lm(FEV_1 ~ Treatment1, data = dat)
+  } else {
+    lm(FEV_1 ~ Treatment1 + Cycle, data = dat)
+  }
+}
+dat_fits <- dat |>
+  nest(data = -Patient) |>
+  mutate(
+    fit = map(data, fit_model),
+    cycles = map_dbl(data, nrow) / 2,
+    est = map_dbl(fit, ~ coef(.x)[2]),
+    se = map_dbl(fit, ~ summary(.x)$coef[2, 2]),
+    ci_lo = map_dbl(fit, ~ confint(.x)[2, 1]),
+    ci_hi = map_dbl(fit, ~ confint(.x)[2, 2])
+  )
+dat_fits |>
+  select(-data, -fit)
+```
+
+## Demonstrating that there can be a difference between treatments
+
+**Was there an effect of treatment in the trials?** 
+
+The relevant null hypothesis is that there is no difference between treatments *for any of the patients*. If that is the case, under the null hypothesis, it does not matter which patient is studied; the result may be expected to be the same. This renders the differences between A and B as being independent over patients by hypothesis. That being so, we can carry out a matched pair analysis on the 33 cycles.
+
+```{r}
+#| label: tbl-3
+dat_wide |>
+  select(Patient, Cycle, BmA) |>
+  pivot_wider(names_from = Cycle, values_from = BmA)
+```
+
+```{r}
+#| label: t-test-differences-per-cycle
+dat_wide |>
+  select(Patient, Cycle, BmA) |>
+  summarise(
+    n = n(),
+    mean = mean(BmA),
+    var = var(BmA),
+    sd = sd(BmA),
+    se = sd / sqrt(n),
+    df = n - 1,
+    t = mean / se,
+    p = 2*pt(-t, df),
+    ci_lo = mean - qt(1-0.05/2, df) * se,
+    ci_hi = mean + qt(1-0.05/2, df) * se
+  )
+```
+
+Or equivalently
+
+```{r}
+fit <- lm(BmA ~ 1, data = dat_wide)
+confint(fit, "(Intercept)")
+```
+
+Or, again equivalently, from the raw data
+
+```{r}
+fit <- lm(FEV_1 ~ Treatment1 + Patient * Cycle, data = dat)
+confint(fit, "Treatment1B")
+```
+
+## Putting bounds on the mean effect for the patients studied
+
+**What was the average effect of treatment in the trials that were run?**
+
+An issue with the confidence interval above (137, 252) is that as soon as we allow that the effect is not zero, it becomes plausible that it might vary from patient to patient, as discussed above. If we regard the patients as being fixed, that is to say that we are only making a statement about these patients, then we could claim that this source of variation would not contribute to the treatment estimate changing were we to repeat the experiment. However, it will contribute to the overall estimate of variation that we have used. This source of variation can be eliminated by constructing variance estimates patient by patient.
+
+```{r}
+tmp1 <- dat_wide |>
+  select(Patient, Cycle, BmA) |>
+  summarise(
+    df = n() - 1, 
+    var = var(BmA), 
+    sumofsquares = df * var, 
+    .by = Patient) |>
+    mutate(se = sqrt(sum(df*var, na.rm = TRUE) / sum(df) / (df + 1)))
+tmp2 <- tmp1 |>
+  summarise(df = sum(df), sumofsquares = sum(sumofsquares, na.rm = TRUE), var = sumofsquares / df)
+print(tmp1)
+print(tmp2)
+```
+
+This is our pooled estimate of the variance (assuming it's equal for all patients). We can use this estimate of the variance in place of the raw estimate.
+
+```{r}
+#| label: t-test-differences-per-cycle-adjusted
+dat_wide |>
+  select(Patient, Cycle, BmA) |>
+  summarise(
+    n = n(),
+    mean = mean(BmA),
+    var = tmp2$var,
+    sd = sqrt(var),
+    se = sd / sqrt(n),
+    df = tmp2$df,
+    t = mean / se,
+    p = 2*pt(-t, df),
+    ci_lo = mean - qt(1-0.05/2, df) * se,
+    ci_hi = mean + qt(1-0.05/2, df) * se
+  )
+```
+
+Or equivalently...
+
+```{r}
+fit <- lm(BmA ~ 0 + factor(Patient), data = dat_wide)
+insight::get_df(fit)
+avg_predictions(fit, by = "Patient") |>
+  print(digits = 5)
+avg_predictions(fit) |>
+  print(digits = 5)
+```
+
+Or, again, equivalently from the raw data, noting that we are trying to estimate patient specific effects, stratified by patient and cycle, and then average over these patient effects.
+
+```{r}
+# Note, each cycle is assumed to be 
+# estimating the same effect within patient
+fit <- lm(FEV_1 ~ (Treatment1 + Cycle) * Patient, data = dat)
+insight::get_df(fit)
+avg_comparisons(fit, variable = "Treatment1", by = "Patient") |>
+  print(digits = 5)
+avg_comparisons(fit, variable = "Treatment1") |>
+  print(digits = 5)
+```
+
+---
+
+In general, it is not possible to say in advance of examining data which will be more powerful. If we can believe in the complete homogeneity of the treatment effect, the test of the ‘Demonstrating that there can be a difference between treatments’ section will prove so. In the presence of considerable heterogeneity, the test of this section may do so.
+
+However, there is another issue that arises. If we do not regard the patients as fixed, then we have not reflected the variation from patient to patient enough, since our estimate is based on using cycles as the unit of inference rather than patients. Furthermore, the mean over all cycles will not weigh the patient means equally because not all patients have been observed as often: the mean of 33 cycle differences will not be the same as the mean of 12-patient differences.
+
+If we accept that the effect of treatment varies for different patients, then it would seem logical that this component of variation (the variation of the true effect from patient to patient) should contribute to our uncertainty about the true average effect more widely, since we accept that different patients could have given us a different answer. The problem is, however, not only that we cannot regard patients recruited in a clinical trial as being a random sample of some target population we might have in mind but also that it is difficult to establish of what population they could be regarded as being a random sample. A possible strategy is to perform the analysis as if the patients were such a sample of such a population but to recognise that the attendant uncertainty will be underestimated by such an analysis.
+
+We now put these concerns aside for the moment and consider an analysis that uses patients as the unit of inference.
+
+## Putting more general bounds on the treatment effect
+
+One way of proceeding is to reduce the differences to a mean per patient and then perform an analysis using these 12-mean differences as our raw input. 
+
+```{r}
+#| label: tbl-7
+dat_mean_per_patient <- dat_wide |>
+  summarise(
+    m = mean(BmA),
+    n = n(),
+    df = n() - 1,
+    v = var(BmA),
+    .by = Patient
+  ) |>
+  mutate(
+    se = sqrt(sum(df*v, na.rm = TRUE) / sum(df) / n)
+  )
+```
+
+```{r}
+#| label: tbl-8
+fit <- lm(m ~ 1, data = dat_mean_per_patient)
+summary(fit)
+confint(fit)
+```
+
+The end result is very similar to that reached before. It is not surprising that the mean is scarcely different. The fact that the standard error is similar, however, reflects the fact that for this particular example the variation in effect from patient to patient over and above that to be expected by the random variation from cycle to cycle is small. 
+
+Nevertheless, the analysis is conceptually different to that previously provided as it has greater relevance to a different question: what can one say about the mean effect in general, not just for patients studied.
+
+## Meta-analytic approaches
+
+A set of n-of-1 trials which we have been considering is analogous to a collection of results from independent clinical trials, which might be summarised in a meta-analysis.
+
+There is one important change in data-preparation that is, however, necessary. Standard meta-analytic approaches assume that the standard errors used to calculate the weights are themselves calculated without error. This is, of course, not true. Estimated standard errors are random variables, not known parameters. However, if the associated degrees of freedom are reasonably large, this assumption does not matter. For n-of-1 trials, however, there are typically few degrees of freedom per patient. In our example, there are no more than two per patient. Naively estimating the variances independently is unwise. It is better to use a pooled variance to do so.
+
+Thus, we impose an assumption that the within-patient variation between estimates per cycle is constant across patients. We then proceed to estimate the variance.
+
+```{r}
+fit_pt <- lm(BmA ~ 0 + factor(Patient), data = dat_wide)
+fit_meta <- metagen(
+  m, se, data = dat_mean_per_patient, sm = "MD"
+)
+summary(fit_meta)
+```
+
+```{r}
+#| label: fig-2
+#| fig-cap: |
+#|    Results from n-of-1 meta-analysis with patient as study.
+#| fig-width: 10
+forest(fit_meta, prediction = TRUE, digits = 1)
+```
+
+```{r}
+#| label: fig-3
+#| fig-cap: |
+#|    Shrunk estimates for subject specific effect vs naive estimate.
+est_naive <- coef(fit_pt)
+est_shrunk <- blup(fit_meta)$blup
+plot(est_naive, est_shrunk, asp = 1);
+abline(0, 1)
+```
+
+Are the two following models equivalent?
+
+```{r}
+fit_lmer1 <- lmer(
+  FEV_1 ~ Treatment1 + 
+  (1 + Treatment1 | Patient) + 
+  (1 | Patient:Cycle), 
+  data = dat)
+confint(fit_lmer1, "Treatment1B", method = "Wald")
+```
+
+```{r}
+fit_lmer2 <- lmer(
+  FEV_1 ~ Treatment1 + 
+  (1 | Patient) + 
+  (1 | Patient:Cycle) + # Random patient by cycle interaction
+  (1 | Patient:Treatment1),  # Random patient by treatment interaction
+  data = dat)
+confint(fit_lmer2, "Treatment1B", method = "Wald")
+```
+
+No, in some cases it results in very different patient-specific treatment effects.
+```{r}
+cbind(
+  "Model 1" = ranef(fit_lmer1)$Patient[, 2],
+  "Model 2" = ranef(fit_lmer2)$`Patient:Treatment1`[2*(1:12), ] - ranef(fit_lmer2)$`Patient:Treatment1`[2*(0:11) + 1, ]
+)
+```
+
+In model 1, only the effect of treatment B is drawn from a distribution, in model 2 both treatment A and B are drawn from a distribution. In model 1, the random intercept and coefficient are correlated, in model 2 all random effects are independent.
+
+```{r}
+VarCorr(fit_lmer1)
+VarCorr(fit_lmer2)
+```

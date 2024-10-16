@@ -1,0 +1,68 @@
+---
+title: ORIGIN-1 Notes
+---
+
+## Trial Summary
+
+Do people with rare non-F508del CFTR mutations who have *in vitro* response to Elexacaftor/Tezacaftor/Ivacaftor (ETI) have *clinically meaningfull* response to it complared to placebo (PBO)?
+
+### Interventions
+
+- ETI in the morning
+- PBO in the morning
+
+One treatment is taken for a 14 day block, which is followed by a 14 day off-treatment wash-out period. The other treatment is then taken for a 14 day block, again followed by a 14 day off-treatment wash-out period. These two blocks are jointly referred to as a *cycle*. Each patient is to undertake at least 2 and up to 4 cycles. A full set of 4 cycles is referred to as a *sequence*. Only 5 sequences are considered, where if "A" denotes ETI/PBO and "B" denotes PBO/ETI, then:
+
+- AAAA
+- AAAB
+- AABB
+- ABBB
+- BBBB
+
+The reason for this was to avoid having PBO/ETI followed by ETI/PBO which would leave only 14 days between adjacent ETI treatments.
+
+### Primary Outcome
+
+The primary outcome is ppFEV1. This outcome is measured daily during follow-up, however it's expected that there will be missingness due to missed/incompleted ppFEV1 measurements.
+
+The primary comparison of interest is ppFEV1 after 14 days on treatment, that is, for each cycle compared ppFEV1 after 14 days of ETI against ppFEV1 after 14 days of PBO.
+
+## Statistical Model
+
+Just to check my understanding of the n-of-1 setup. We aim to enrol 20 patients, $i=1,\ldots,20$. Ignoring the daily measurements for the moment, we let $Y_{ij}$ denote the patients ppFEV1 at the end of block $j=1,\ldots,8$, where $c(j)=1$ for $j=1,2$ is cycle 1, $c(j)=2$ for $j=3,4$ is cycle 2 etc. We wish to estimate the effect of treatment, stratified by patient and cycle, assuming that the effect is constant within patients across cycles. If we assumed a normal outcome model, this would be something like
+
+$$
+\begin{aligned}
+\mathbb{E}[Y_{ij}] &= \mu_{i,c(j)} + \theta_i x_{ij} \\
+Y_{ij} &\sim \text{Normal}(\mathbb{E}[Y_{ij}], \sigma^2)
+\end{aligned}
+$$
+
+where $x_{ij}=1$ if ETI and 0 if PBO during block $j$, $\mu_{i,c(j)}$ is the expected response for patient $i$ in cycle $c(j)$ on PBO and $\theta_i$ the effect of ETI in patient $i$.
+
+If all patients are thought to be governed by completely separate processes, then to estimate $\mu_{i,c(j)}$ and $\theta_i$ we only use data from patient $i$. However, we expect that patients are mutually informative. The simplest assumption is $\theta_i = \theta$ for all $i$, but this doesn't help us estimate patient specific effects is they vary by patient.
+
+Instead we assume $\theta_i = \beta_1 + b_{i1}$ and $\mu_{i,c(j)} = \beta_0 + b_{i0} + \kappa_{i,c(j)}$ with $(b_{i0},b_{i1})\sim\text{Normal}(0,\Omega)$ for all patients. For $\kappa_{i,c(j)}$, if these are all equal to 0 then there are no cycle effects, otherwise let $\kappa_{i,c(j)} \sim\text{Normal}(0,\tau^2)$ for all cycles within all patients.
+
+So, in full we have
+
+$$
+\mathbb{E}[Y_{ij}] = \beta_0 + b_{i0} + \kappa_{i,c(j)} + (\beta_1 + b_{i1})x_{ij}
+$$
+
+In the SAP, a hiearchical Gamma model is proposed where (still ignoring the multiple measurements per block) $\kappa_{i,c(j)}=0$ for all patients and all cycles so that
+
+$$
+\begin{aligned}
+\ln\mathbb{E}[Y_{ij}] &= \beta_0 + b_{i0} + (\beta_1 + b_{i1})x_{ij} \\
+Y_{ij} &\sim \text{Gamma}(\mathbb{E}[Y_{ij}], \alpha)
+\end{aligned}
+$$
+
+where $t_{ij}\in\{1/14,\ldots,14/14\}$, and $\theta_{0i}=\theta_0 + b_{0i}$, and $\theta_{1i} = \theta_1 + b_{1i}$.
+
+
+
+A few thoughts:
+
+- simplify to just assuming normality: expect ppFEV1 measurements to be distant from 0, using Gamma probably doesn't provide much benefit but complicates the analysis and interpretation.
