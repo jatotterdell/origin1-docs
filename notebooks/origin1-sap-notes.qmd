@@ -1,17 +1,22 @@
 ---
 title: ORIGIN-1 Notes
+format: docx
 ---
 
 ## Trial Summary
+
+### Objective
 
 Do people with rare non-F508del CFTR mutations who have *in vitro* response to Elexacaftor/Tezacaftor/Ivacaftor (ETI) have *clinically meaningfull* response to it complared to placebo (PBO)?
 
 ### Interventions
 
-- ETI in the morning
-- PBO in the morning
+Two interventions are considerred:
 
-One treatment is taken for a 14 day block, which is followed by a 14 day off-treatment wash-out period. The other treatment is then taken for a 14 day block, again followed by a 14 day off-treatment wash-out period. These two blocks are jointly referred to as a *cycle*. Each patient is to undertake at least 2 and up to 4 cycles. A full set of 4 cycles is referred to as a *sequence*. Only 5 sequences are considered, where if "A" denotes ETI/PBO and "B" denotes PBO/ETI, then:
+- ETI
+- PBO
+
+One treatment is taken for a 14 day block, which is followed by a 14 day off-treatment washout (WSH) period. The other treatment is then taken for a 14 day block, again followed by a 14 day off-treatment washout period. These blocks are jointly referred to as a *cycle*. Each patient is to undertake at least 2 and up to 4 cycles. A full set of 4 cycles is referred to as a *sequence*. Only 5 sequences are considered, where if "A" denotes ETI:WSH/PBO:WSH and "B" denotes PBO:WSH/ETI:WSH, then:
 
 - AAAA
 - AAAB
@@ -19,17 +24,34 @@ One treatment is taken for a 14 day block, which is followed by a 14 day off-tre
 - ABBB
 - BBBB
 
-The reason for this was to avoid having PBO/ETI followed by ETI/PBO which would leave only 14 days between adjacent ETI treatments.
+The reason for this was to avoid having PBO:WSH/ETI:WSH followed by ETI:WSH/PBO:WSH which would leave only 14 days between ETI treatment periods.
+
+In an ETI block, a participant will be assigned to receive ETI (Elexacaftor 200mg/ Tezacaftor 100mg/ Ivacaftor 150mg morning, and Ivacaftor 150mg at night for 14 consecutive days); in a PBO block they will be assigned to receive an ETI-matched placebo for 14 consecutive days.  During the 2-week WSH period no study medication will be taken for 14 consecutive days.
+
+Study medication may be interrupted for a number of reasons, for example, study medication will be ceased immediately if raised LFTs are >8 x ULN or clinical symptoms of liver damage are evident. Participants will not be able to recommence ETI/PBO and will be withdrawn for the study.
+
+Will assess patterns of adherence and reasons, including withdrawal from study treatments.
 
 ### Primary Outcome
 
-The primary outcome is ppFEV1. This outcome is measured daily during follow-up, however it's expected that there will be missingness due to missed/incompleted ppFEV1 measurements.
+The primary outcome is ppFEV1. The primary comparison of interest is ppFEV1 after 14 days on treatment, that is, ppFEV1 after 14 days of ETI versus ppFEV1 after 14 days of PBO. The outcome is measured daily during follow-up, and it's expected that there will be missingness due to missed/incompleted ppFEV1 measurements. Therefore, aim to model ppFEV1 within patients and cycles as a function of time, and then compare expected ppFEV1 at day 14.
 
-The primary comparison of interest is ppFEV1 after 14 days on treatment, that is, for each cycle compared ppFEV1 after 14 days of ETI against ppFEV1 after 14 days of PBO.
+### Missingness
+
+Missingness is expected due to any of:
+
+- participant withdrawal from the study
+  - due either to loss-to-follow-up or intolerability of study medications
+- participant exacerbations where spirometry is difficult to perform
+- other reasons
+
+Primary assumption will be that missingness is ignorable, but will assess amount of missingness, patterns, and the reasons.
 
 ## Statistical Model
 
-Just to check my understanding of the n-of-1 setup. We aim to enrol 20 patients, $i=1,\ldots,20$. Ignoring the daily measurements for the moment, we let $Y_{ij}$ denote the patients ppFEV1 at the end of block $j=1,\ldots,8$, where $c(j)=1$ for $j=1,2$ is cycle 1, $c(j)=2$ for $j=3,4$ is cycle 2 etc. We wish to estimate the effect of treatment, stratified by patient and cycle, assuming that the effect is constant within patients across cycles. If we assumed a normal outcome model, this would be something like
+Just to check my understanding of the n-of-1 setup... 
+
+We aim to enrol 20 patients, $i=1,\ldots,20$. Ignoring the daily measurements for the moment, we let $Y_{ij}$ denote the patients ppFEV1 at the end of each treatment block (day 14, ignoring the washout blocks) $j=1,\ldots,8$, where $c(j)=1$ for $j=1,2$ is cycle 1, $c(j)=2$ for $j=3,4$ is cycle 2 etc. We wish to estimate the effect of treatment, stratified by patient and cycle, assuming that the effect is constant within patients across cycles. If we assumed a normal outcome model, and ignored outcomes at the end of washout blocks, this would be something like 
 
 $$
 \begin{aligned}
@@ -38,11 +60,9 @@ Y_{ij} &\sim \text{Normal}(\mathbb{E}[Y_{ij}], \sigma^2)
 \end{aligned}
 $$
 
-where $x_{ij}=1$ if ETI and 0 if PBO during block $j$, $\mu_{i,c(j)}$ is the expected response for patient $i$ in cycle $c(j)$ on PBO and $\theta_i$ the effect of ETI in patient $i$.
+where $x_{ij}=1$ if ETI and 0 if PBO during block $j$, $\mu_{i,c(j)}$ is the expected response for patient $i$ in cycle $c(j)$ when on PBO and $\theta_i$ the effect of ETI in patient $i$ constant across all cycles.
 
-If all patients are thought to be governed by completely separate processes, then to estimate $\mu_{i,c(j)}$ and $\theta_i$ we only use data from patient $i$. However, we expect that patients are mutually informative. The simplest assumption is $\theta_i = \theta$ for all $i$, but this doesn't help us estimate patient specific effects is they vary by patient.
-
-Instead we assume $\theta_i = \beta_1 + b_{i1}$ and $\mu_{i,c(j)} = \beta_0 + b_{i0} + \kappa_{i,c(j)}$ with $(b_{i0},b_{i1})\sim\text{Normal}(0,\Omega)$ for all patients. For $\kappa_{i,c(j)}$, if these are all equal to 0 then there are no cycle effects, otherwise let $\kappa_{i,c(j)} \sim\text{Normal}(0,\tau^2)$ for all cycles within all patients.
+If all patients are thought to be governed by completely separate processes, then to estimate $\mu_{i,c(j)}$ and $\theta_i$ we only use data from patient $i$. However, we expect that patients are mutually informative. The simplest assumption is $\theta_i = \theta$ for all $i$, which assumes that the same effect applies to all patients, but we instead expect effects to vary by patient. So, instead we assume $\theta_i = \beta_1 + b_{i1}$ and $\mu_{i,c(j)} = \beta_0 + b_{i0} + \kappa_{i,c(j)}$ with $(b_{i0},b_{i1})\sim\text{Normal}(0,\Omega)$ for all patients. For $\kappa_{i,c(j)}$, if these are assumed all equal to 0 then there are no cycle effects, otherwise assume $\kappa_{i,c(j)} \sim\text{Normal}(0,\tau^2)$ for all cycles within all patients.
 
 So, in full we have
 
@@ -59,10 +79,18 @@ Y_{ij} &\sim \text{Gamma}(\mathbb{E}[Y_{ij}], \alpha)
 \end{aligned}
 $$
 
-where $t_{ij}\in\{1/14,\ldots,14/14\}$, and $\theta_{0i}=\theta_0 + b_{0i}$, and $\theta_{1i} = \theta_1 + b_{1i}$.
+Although the comparison of ppFEV1 after 14 days of ETI versus after 14 days of PBO is the difference of interest, ppFEV1 is collected daily. So, instead of the above model, the SAP instead specifies (as a Gamma model, I've just left linear here)
 
+$$
+\mathbb{E}[Y_{ij}] = \beta_0 + b_{i0} + (\beta_1 + b_{i1})x_{ij}t_{ij}
+$$
 
+for $t_{ij} = 1/14,\ldots,14/14$. Under this model, ppFEV1 is assumed to increase linearly during the treatment block when under ETI, but to remain constant during the treatment block when under PBO.
 
-A few thoughts:
+General thoughts:
 
-- simplify to just assuming normality: expect ppFEV1 measurements to be distant from 0, using Gamma probably doesn't provide much benefit but complicates the analysis and interpretation.
+- should we simplify to just assuming normality: expect ppFEV1 measurements to be distant from 0, using Gamma probably doesn't provide much benefit in constraining the outcome, but might complicate the analysis and interpretation. Although we will have to deal with the additional complications for secondary outcomes in any case, so may not simplify all that much.
+- do we need to adjust for cycle effects?
+- do we make any use of the washout measurements? E.g. to better estimate within-patient variances and cycle effects? Or better to ignore these as part of a separate process?
+- would it be less conservative to also allow for possible trend under PBO? Might that assumption of no trend come under scrutiny? Could we see improvement (PBO effect) at the end of the block just on the basis of patients thinking they are taking the active treatment or due to involvement in other trial processes? 
+- what if clear departures from linearity with respect to time? Would we expand model to quadratic/spline? E.g. sudden changes during the 14-day block due to general variation?
