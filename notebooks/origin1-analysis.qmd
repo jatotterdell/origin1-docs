@@ -1,6 +1,8 @@
 ---
 title: ORIGIN-1 Analysis
 fig-align: center
+code-fold: true
+embed-resources: true
 ---
 
 # Study
@@ -66,7 +68,7 @@ generate_data <- function(n) {
       block_fac = factor(block),
       trt_fac = factor(trt, labels = c("PBO", "ETI")),
       eta = b[id, 1] +
-        b[id, 2] * day + b[id, 3] * day * trt - (b[id, 2] * pmax(day - 7, 0) + b[id, 3] * pmax(day - 7, 0) * trt),
+        b[id, 2] * day + b[id, 3] * day * trt - (b[id, 2] * pmax(day - 8, 0) + b[id, 3] * pmax(day - 8, 0) * trt),
       y = rnorm(n(), eta, 3)
     )
   return(list(b = b, dat = dat))
@@ -86,7 +88,7 @@ dat <- b_dat$dat
 sub_dat <- dat |>
   filter(id %in% 1:3, cycle %in% 1:2) |>
   droplevels() |>
-  mutate(day_tp = pmax(day - 7, 0))
+  mutate(day_tp = pmax(day - 8, 0))
 ggplot(sub_dat, aes(interaction(day, cycle), y)) +
   facet_wrap(~id, ncol = 1, scales = "free_y") +
   geom_point(aes(colour = trt_fac)) +
@@ -97,18 +99,21 @@ ggplot(sub_dat, aes(interaction(day, cycle), y)) +
 
 ```{r}
 sub_dat |>
-  filter(day == 14, cycle == 1) |>
-  dplyr::select(id, trt, eta, y) |>
+  filter(day == 14) |>
+  dplyr::select(id, cycle, trt, eta, y) |>
   pivot_wider(names_from = trt, values_from = c(eta, y)) |>
   mutate(
     tru_diff = eta_1 - eta_0,
     obs_diff = y_1 - y_0
+  ) |>
+  mutate(
+    avg_obs_diff = mean(obs_diff), .by = id
   )
 ```
 
 # Models
 
-We essentially have a time-series for each patient, $i=1,\ldots,n$ measured on days $t=1,\ldots,14\times4\times 4$, with outcome $Y_{it}$. To simplify analysis of this process, and to combine information across them, we make some modelling assumptions in line with the study design.
+We essentially have a time-series for each patient, $i=1,\ldots,n$ measured on days $t=1,\ldots,14\times4\times 4$, with outcome $Y_{it}$. To simplify analysis of this process, and to combine information across them, we make some modelling assumptions in line with the study design. For example, that the process "restarts" following each wash-out period.
 
 ## Day 14 model
 
@@ -450,8 +455,11 @@ p3 <- sub_dat |>
 ```
 
 ```{r}
-#| fig-width: 10
-#| column: body-outset
+#| label: fig-patient-prediction
+#| fig-cap: |
+#|  Model predicted expected ppFEV1 value by day, cycle, and treatment.
+#| fig-width: 12
+#| column: screen
 (p1 | p2 | p3) +
   plot_layout(guides = "collect") &
   theme(legend.position = "bottom")

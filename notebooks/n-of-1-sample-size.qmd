@@ -15,6 +15,8 @@ N-of-1 trials can also be aggregated to better inform effects of treatments in t
 
 # Sample Size and Power
 
+## n-of-1 trial
+
 Suppose we were wanted to conduct a single n-of-1 trial in one patient. A common design is to consider multiple *cycles* of treatment, and randomise the order of treatment within those cycles. In this case, randomisation occurs stratified by cycle (as opposed to randomising an each treatment block in a sequence of treatments).
 
 For example, suppose we aimed to conduct an n-of-1 trial of two treatments with 2 cycles with each treatment appearing an equal number of times. If randomisation is stratified by cycle, then the possible sequences are: ABAB, ABBA, BAAB, BABA. However, if randomisation is not stratified by cycle, then other sequences are also possible: AABB, BBAA. Stratifying by cycle may better control for possible time trends (similar to blocked-randomisation in a randomised parallel group trial to avoid the first 5 patients getting placebo and the second 5 patients getting treatment, say).
@@ -46,7 +48,7 @@ $$
 \hat{\sigma} = \sqrt{\frac{1}{k-1}\sum_{j=1}^k (D_{ij} - \bar{D}_j)^2}
 $$
 
-Suppose again that $k=4$, recall that $s^2(n-1)/\sigma^2\sim\chi^2_{n-1}$. If $k=4$, then there is a very high risk of vastly over or underestimating $\sigma^2$. For example, we may be likely to overestimate the variance by as much as a factor of 6, or more concerningly, underestimate the variance by a factor of as much as $2^{-5}\approx 0.03$ with reasonable probability.
+Suppose again that $k=4$, then given the assumed model $s^2(n-1)/\sigma^2\sim\chi^2_{n-1}$. If $k=4$ there is a very high risk of vastly over or underestimating $\sigma^2$. For example, we may be likely to overestimate the variance by as much as a factor of 6, or more concerningly, underestimate the variance by a factor of as much as $2^{-5}\approx 0.03$ with reasonable probability.
 
 ```{r}
 #| label: fig-relative-error
@@ -70,42 +72,41 @@ power.t.test(delta = 1, sd = sqrt(2), n = 18, type = "one.sample")
 
 There may only be value in an n-of-1 trial if: many cycles can be run, large effects are expected, or only modest evidence is required to make a decision about treatment.
 
+## Series of n-of-1 trials
 
-
-
-Ideally, we randomise the order of treatments within each cycle, in which case, for patient $i=1,\ldots,n$ and cycles $j=1,\ldots, k$, we consider the cycle-paired differences
-
-$$
-d_{ij} = T + \tau_i + \epsilon_{ij}
-$$
-
-where $T$ is the average treatment effect, $\tau_i$ the subject-specific deviation from this effect, and $\epsilon_{ij}$ the cycle specific error. This is a random-effects model.
-
-An estimator for the average treatment effect for each patient is
+Commonly, we do not run just a single n-of-1 trial, but a series of n-of-1 trials with the aim to aggregate the results across trials. Instead of a single $i$, we now have $i=1,\ldots,n$. To share information across individuals, we may assume a hiearchical model for the cycle-paired differences, $j=1,\ldots,k$,
 
 $$
-\bar{d}_{i} = \sum_{j=1}^k d_{ij}/k
+D_{ij} = T + \tau_i + \varepsilon_{ij}
+$$
+
+where $T$ is the average treatment effect, $\tau_i$ the subject-specific deviation from this effect, where it is assumed that $\tau_i\sim\text{Normal}(0,\psi^2)$, and $\varepsilon_{ij}$ the cycle specific error. This is a random-effects model.
+
+An estimator for the treatment effect for each patient is again
+
+$$
+\bar{D}_{i} = k^{-1} \sum_{j=1}^k D_{ij}
 $$
 
 and an estimator for the overall average treatment effect is
 
 $$
-\hat{T} = \sum_{i=1}^n \sum_{j=1}^k d_{ij}/(nk)
+\hat{T} = \sum_{i=1}^n \sum_{j=1}^k D_{ij}/(nk)
 $$
 
 Under the assumed model, this estimator has variance
 
 $$
 \begin{aligned}
-\mathbb{V}[\hat{T}] &=  n^{-1}\sum_{i=1}^n\mathbb{V}\left[\sum_{j=1}^k d_{ij}/k\right] \\
-&= n^{-1}\sum_{i=1}^nk^{-2}\mathbb{V}\left[\sum_{j=1}^k T+\tau_i+\epsilon_{ij}\right] \\
-&= n^{-1}\sum_{i=1}^nk^{-2}\mathbb{V}\left[kT+k\tau_i+\sum_{j=1}^k\epsilon_{ij}\right] \\
+\mathbb{V}[\hat{T}] &=  n^{-1}\sum_{i=1}^n\mathbb{V}\left[\sum_{j=1}^k D_{ij}/k\right] \\
+&= n^{-1}\sum_{i=1}^nk^{-2}\mathbb{V}\left[\sum_{j=1}^k T+\tau_i+\varepsilon_{ij}\right] \\
+&= n^{-1}\sum_{i=1}^nk^{-2}\mathbb{V}\left[kT+k\tau_i+\sum_{j=1}^k\varepsilon_{ij}\right] \\
 &= n^{-1}\sum_{i=1}^n(\psi^2 + 2\sigma^2/k) \\
 &= \frac{\psi^2 + 2\sigma^2/k}{n}
 \end{aligned}
 $$
 
-The patient level variance is $\psi^2 + 2\sigma^2/k$ and this can be estimated by the variance of the $n$ observed summary measures $\bar{d}_{i}$ which is based on $n-1$ degrees of freedom. This can be used to calculate power. For example, if $k=3$ cycles are to be used, with variance $\psi^2=1$ and $\sigma=2$ then 
+The patient level variance is now $\psi^2 + 2\sigma^2/k$ and this can be estimated by the variance of the $n$ observed summary measures $\bar{D}_{i}$ which is based on $n-1$ degrees of freedom. This can be used to calculate power. For example, if $k=3$ cycles are to be used, with variance $\psi^2=1$ and $\sigma=2$ then 
 
 $$
 \text{SD} = \sqrt{\psi^2 + 2\sigma^2/k} = \sqrt{1 + 8/3} \approx 1.91
@@ -114,8 +115,19 @@ $$
 Using this in a one-sample t-test.
 
 ```{r}
-power.t.test(delta = 1 / 1.91, power = 0.8, type = "one.sample")
+power.t.test(delta = 1, sd = 1.91, power = 0.8, type = "one.sample")
 ```
+
+A sample size of 31 patients, each with 3 cycles, would be adequate to test the average treatment effect.
+
+If $k=4$, $\sigma=1$ and $\psi=1$ then 
+
+```{r}
+power.t.test(delta = 1, sd = sqrt(1 + 1/2), power = 0.8, type = "one.sample")
+```
+
+A sample size of 13 patients each with 4 cycles, would be adequate to test the average treatment effect.
+
 
 If we instead assume $\psi^2=0$, the treatment is the same for all patients, or that our focus is the average treatment effect in the patients included in the study, then conduct a fixed effects analysis. If the effect of treatment is 0 for every patient, then there is no patient treatment variation. Then, the patient-specific variance is $2\sigma^2/k$ and we have $n$ estimators of this variance (one per patient), each with $k-1$ degrees of freedom. In pooling these, there are $n(k-1)$ degrees of freedom. The overall variance is $2\sigma^2/(nk)$.
 
@@ -144,5 +156,3 @@ nof1.t.test <- function(
 power.t.test(delta = 1/1.63, power = 0.8, type = "one.sample")
 nof1.t.test(15, delta = 1/1.63)
 ```
-
-Our naive estimate of the subject-specific effect is $\bar{d}_i$. This has standard error $\sqrt{2\sigma^2/k}$. If our aim is to decide on the number of cycles, then we can use this for planning. Choose a desired standard error and solve for $k$. In practice, our estimate of $\sigma^2$ from a single patient will be poor (e.g. suppose $k=2$ or $k=3$) and there is benefit in pooling information across multiple patients in estimating $\sigma^2$.
