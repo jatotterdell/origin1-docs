@@ -1,0 +1,317 @@
+---
+title: ORIGIN-1 Simulations
+---
+
+```{r}
+#| label: setup
+# Data
+library(dplyr)
+library(tidyr)
+
+# Models
+library(mvnfast)
+library(matrixStats)
+library(cmdstanr)
+library(posterior)
+library(tidybayes)
+library(brms)
+
+# Figures
+library(ggplot2)
+library(ggthemes)
+library(patchwork)
+
+options(brms.backend = "cmdstanr", mc.cores = 8)
+```
+
+```{r}
+#| label: simulate-data
+trt_seq <- list(
+  rep(1:2, times = 4),
+  c(rep(1:2, times = 3), 2, 1),
+  c(rep(1:2, times = 2), rep(c(2, 1), times = 2)),
+  c(rep(1:2, times = 1), rep(c(2, 1), times = 3)),
+  rep(c(2, 1), times = 4)
+)
+
+f0 <- function(b, day, trt, id) {
+  b[id, 1] + 7 * b[id, 3] * trt
+}
+f1 <- function(b, day, trt, id) {
+  b[id, 1] + b[id, 2] * day + b[id, 3] * day * trt - (b[id, 2] * pmax(day - 7, 0) + b[id, 3] * pmax(day - 7, 0) * trt)
+}
+
+generate_data <- function(n, f, b_pop = c(70, 0.25, 0.25)) {
+  R <- matrix(c(1, 0.25, 0.25, 0.25, 1, 0.25, 0.25, 0.25, 1), 3, 3)
+  S <- diag(c(5, 0.25, 0.25))
+  S <- S %*% R %*% S
+  b <- rmvn(n, b_pop, S)
+  dat <- expand_grid(id = 1:n, cycle = 1:4, block = 1:2) |>
+    mutate(
+      trt = do.call(c, sample(trt_seq, size = n, replace = TRUE)) - 1
+    ) |>
+    expand_grid(day = 0:14) |>
+    mutate(
+      id_fac = factor(id),
+      cycle_fac = factor(cycle),
+      block_fac = factor(block),
+      trt_fac = factor(trt, labels = c("PBO", "ETI")),
+      eta = f(b, day, trt, id),
+      y = rnorm(n(), eta, 1)
+    )
+  return(list(b = b, dat = dat))
+}
+```
+
+# Day 14 only
+
+```{r}
+#| label: run-basic-example
+set.seed(7136)
+b_dat <- generate_data(20, f0)
+b_true <- b_dat$b
+dat <- b_dat$dat
+sdat <- filter(dat, day == 14) |>
+  select(id_fac, trt_fac, cycle_fac, y)
+
+pr <- c(
+  prior(normal(0, 10), class = "b"),
+  prior(exponential(1), class = "sigma")
+)
+fit0b <- brm(
+  y ~ (trt_fac + cycle_fac) * id_fac,
+  data = sdat,
+  prior = pr,
+  chains = 2,
+  warmup = 500,
+  iter = 1500
+)
+
+sdat |>
+  filter(cycle_fac == 1) |>
+  add_epred_rvars(fit0b) |>
+  select(-y, -cycle_fac) |>
+  pivot_wider(names_from = trt_fac, values_from = .epred) |>
+  mutate(dif = ETI - PBO) |>
+  transmute(
+    id_fac,
+    true_diff = 7 * b_true[, 3],
+    mean_diff = mean(dif),
+    lo_diff = quantile2(dif, 0.025),
+    hi_diff = quantile2(dif, 0.975),
+    pr_diff = Pr(dif > 0)
+  )
+```
+
+```{r}
+#| label: run-basic-sim
+run_sim <- function(n, f = f0) {
+  b_dat <- generate_data(n, f, b_pop = c(70, 0, 0))
+  b_true <- b_dat$b
+  dat <- b_dat$dat
+  sdat <- filter(dat, day == 14) |>
+    select(id_fac, trt_fac, cycle_fac, y)
+
+  snk <- capture.output(
+    fit0b <- update(fit0b, newdata = sdat, refresh = 0)
+  )
+
+  sdat |>
+    filter(cycle_fac == 1) |>
+    add_epred_rvars(fit0b) |>
+    select(-y, -cycle_fac) |>
+    pivot_wider(names_from = trt_fac, values_from = .epred) |>
+    mutate(dif = ETI - PBO) |>
+    transmute(
+      id_fac,
+      true_diff = 7 * b_true[, 3],
+      mean_diff = mean(dif),
+      lo_diff = quantile2(dif, 0.025),
+      hi_diff = quantile2(dif, 0.975),
+      pr_diff = Pr(dif > 0),
+      pr2_diff = Pr(dif > 2),
+    )
+}
+
+res <- mclapply(1:1e3, \(i) run_sim(20, f0), mc.cores = 10)
+res <- bind_rows(res, .id = "trial")
+```
+
+```{r}
+res_summ <- res |>
+  mutate(
+    est_diff = mean_diff - true_diff,
+    resp = as.numeric(true_diff > 0),
+    dec_resp = as.numeric(pr_diff > 0.95),
+    nresp = as.numeric(true_diff < 2),
+    dec_nresp = as.numeric(pr2_diff < 0.05)
+  )
+res_summ |>
+  dplyr::count(resp, dec_resp)
+res_summ |>
+  dplyr::count(nresp, dec_nresp, dec_resp)
+
+p1 <- res_summ |>
+  ggplot(aes(true_diff)) +
+  geom_histogram(
+    aes(fill = factor(dec_resp)),
+    position = "stack",
+    breaks = seq(-10, 10, by = 0.5)
+  ) +
+  scale_fill_colorblind("Decide responder")
+p2 <- res_summ |>
+  ggplot(aes(true_diff)) +
+  geom_histogram(
+    aes(fill = factor(dec_nresp)),
+    position = "stack",
+    breaks = seq(-10, 10, by = 0.5)
+  ) +
+  scale_fill_colorblind("Decide non-responder")
+p1 | p2
+```
+
+```{r}
+g1 <- ggplot_build(p1)$data[[1]] |>
+  select(fill, count, xmin, xmax) |>
+  pivot_wider(names_from = fill, values_from = count) |>
+  mutate(
+    total = `#000000` + `#E69F00`,
+    prop_resp = `#E69F00` / total
+  ) |>
+  filter(xmin >= -5, xmax <= 5)
+g2 <- ggplot_build(p2)$data[[1]] |>
+  select(fill, count, xmin, xmax) |>
+  pivot_wider(names_from = fill, values_from = count) |>
+  mutate(
+    total = `#000000` + `#E69F00`,
+    prop_nresp = `#E69F00` / total
+  ) |>
+  filter(xmin >= -5, xmax <= 5)
+```
+
+```{r}
+res_summ |>
+  filter(true_diff > 0) |>
+  mutate(bin_true_diff = cut(true_diff, breaks = c(seq(0, 4, by = 0.5), Inf))) |>
+  summarise(
+    n(),
+    mean(dec_resp),
+    mean(dec_nresp),
+    .by = bin_true_diff
+  ) |>
+  arrange(bin_true_diff)
+```
+
+# Full follow-up
+
+```{r}
+#| label: run-full-example
+set.seed(7136)
+b_dat <- generate_data(20, f1)
+b_true <- b_dat$b
+dat <- b_dat$dat |>
+  mutate(day_tp = pmax(day - 7, 0))
+
+pr <- c(
+  prior(normal(65, 1), class = "Intercept"),
+  prior(normal(0, 1), class = "b"),
+  prior(lkj_corr_cholesky(2), class = "L"),
+  prior(exponential(1), class = "sigma"),
+  prior(exponential(1), class = "sd", group = "id_fac"),
+  prior(exponential(5), class = "sd", group = "id_fac", coef = "day"),
+  prior(exponential(5), class = "sd", group = "id_fac", coef = "day:trt_facETI"),
+  prior(exponential(5), class = "sd", group = "id_fac", coef = "day_tp"),
+  prior(exponential(5), class = "sd", group = "id_fac", coef = "day_tp:trt_facETI")
+)
+fit2rb <- brm(
+  y ~ day + trt_fac:day + day_tp + trt_fac:day_tp + cycle_fac +
+    (1 + day + trt_fac:day + day_tp + trt_fac:day_tp + cycle_fac | id_fac),
+  data = dat,
+  prior = pr,
+  iter = 1500,
+  warmup = 500,
+  chains = 1,
+  adapt_delta = 0.96
+)
+filter(dat, day == 14, cycle == 1) |>
+  add_epred_rvars(fit2rb) |>
+  dplyr::select(id, trt, .epred) |>
+  pivot_wider(names_from = trt, values_from = .epred) |>
+  mutate(
+    dif = `1` - `0`,
+    m_dif = mean(dif),
+    s_dif = sd(dif),
+    lo_dif = quantile2(dif, 0.025),
+    hi_dif = quantile2(dif, 0.975)
+  )
+```
+
+```{r}
+#| label: run-full-sim
+run_sim <- function(n, f = f1) {
+  b_dat <- generate_data(n, f, b_pop = c(70, 0, 0))
+  b_true <- b_dat$b
+  dat <- b_dat$dat |>
+    mutate(day_tp = pmax(day - 7, 0))
+
+  snk <- capture.output(
+    fit2rb <- update(fit2rb, newdata = dat, refresh = 0)
+  )
+
+  dat |>
+    filter(cycle_fac == 1, day == 14) |>
+    add_epred_rvars(fit2rb) |>
+    select(id_fac, trt_fac, .epred) |>
+    pivot_wider(names_from = trt_fac, values_from = .epred) |>
+    mutate(dif = ETI - PBO) |>
+    transmute(
+      id_fac,
+      true_diff = 7 * b_true[, 3],
+      mean_diff = mean(dif),
+      lo_diff = quantile2(dif, 0.025),
+      hi_diff = quantile2(dif, 0.975),
+      pr_diff = Pr(dif > 0),
+      pr2_diff = Pr(dif > 2),
+    )
+}
+
+res <- mclapply(1:100, \(i) run_sim(20, f1), mc.cores = 10)
+res <- bind_rows(res, .id = "trial")
+```
+
+```{r}
+res_summ <- res |>
+  mutate(
+    est_diff = mean_diff - true_diff,
+    resp = as.numeric(true_diff > 0),
+    dec_resp = as.numeric(pr_diff > 0.95),
+    nresp = as.numeric(true_diff < 2),
+    dec_nresp = as.numeric(pr2_diff < 0.05)
+  )
+res_summ |>
+  dplyr::count(resp, dec_resp)
+res_summ |>
+  dplyr::count(resp, nresp, dec_nresp, dec_resp)
+
+p1 <- res_summ |>
+  ggplot(aes(true_diff)) +
+  geom_histogram(
+    aes(fill = factor(dec_resp)),
+    position = "stack",
+    breaks = seq(-10, 10, by = 0.5)
+  ) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "red") +
+  scale_fill_colorblind("Decide responder") +
+  scale_x_continuous(breaks = seq(-10, 10, 1))
+p2 <- res_summ |>
+  ggplot(aes(true_diff)) +
+  geom_histogram(
+    aes(fill = factor(dec_nresp)),
+    position = "stack",
+    breaks = seq(-10, 10, by = 0.5)
+  ) +
+  geom_vline(xintercept = 2, linetype = 2, colour = "red") +
+  scale_fill_colorblind("Decide non-responder") +
+  scale_x_continuous(breaks = seq(-10, 10, 1))
+p1 | p2
+```
